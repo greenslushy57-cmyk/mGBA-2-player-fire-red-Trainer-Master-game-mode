@@ -14,6 +14,13 @@ Play in two windows on one computer, or online with a room code.
 - **Run manager.** Keep separate local and online runs, each with its own saves and records.
 - **Save backups.** The latest `.sav` files are backed up on every launch.
 
+## What you need to play:
+- [mGBA](https://mgba.io/downloads.html) 0.10 or newer (Lua scripting is required)
+- The pre built Trainer Master.app or Trainer Master.exe 
+- Your own legally obtained FireRed ROM
+
+No ROMs are included.
+
 ## Requirements
 
 - Windows or macOS
@@ -24,12 +31,6 @@ Play in two windows on one computer, or online with a room code.
 - Python 3.8 or newer, with Tkinter
 - [Pillow](https://pypi.org/project/pillow/)
 
-## What you need to play:
-- [mGBA](https://mgba.io/downloads.html) 0.10 or newer (Lua scripting is required)
-- The pre built Trainer Master.app or Trainer Master.exe 
-- Your own legally obtained FireRed ROM
-
-No ROMs are included.
 
 ## Installation
 
