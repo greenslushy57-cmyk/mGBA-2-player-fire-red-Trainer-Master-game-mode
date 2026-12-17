@@ -791,7 +791,7 @@ class LauncherApp:
         tk.Button(
             emu_row, text="Change mGBA",
             command=lambda: self.ensure_mgba_path(force=True),
-            bg="#45475a", fg="#11111b" if IS_MAC else "#ffffff", font=(UI_FONT, 8, "bold"), relief="flat", padx=6
+            bg="#d1d5db" if IS_MAC else "#45475a", fg="#11111b" if IS_MAC else "#ffffff", font=(UI_FONT, 8, "bold"), relief="flat", padx=6
         ).pack(side="left")
 
         body = tk.Frame(self.root, bg=self.bg_main, padx=18, pady=10)
@@ -840,7 +840,7 @@ class LauncherApp:
         ).pack(side="left", fill="x", expand=True, padx=(0, 4))
         tk.Button(
             net_row, text="🔗 Join Online (P2)",
-            command=lambda: self.start_selected("join"),
+            command=self.join_online,
             bg="#f9e2af", fg="#11111b", font=(UI_FONT, 10, "bold"), relief="flat", pady=7
         ).pack(side="left", fill="x", expand=True, padx=(4, 0))
 
@@ -1069,6 +1069,11 @@ class LauncherApp:
                 f"Deleted '{name}' and {len(removed)} associated file(s)."
             )
 
+    def join_online(self):
+        """Joining needs no run: Player 1's game tells us which save to use."""
+        if self.ensure_mgba_path(force=False):
+            launch(self, None, {}, "join")
+
     def start_selected(self, mode):
         if not self.ensure_mgba_path(force=False):
             return
@@ -1080,7 +1085,7 @@ class LauncherApp:
         run_cfg = dict(self.data["runs"][name])
         launch(self, name, run_cfg, mode)
 
-import socket, threading, re
+import socket, threading, re, uuid
 
 HERE = BUNDLE_DIR
 LUA = os.path.join(HERE, "trainer_master_fr.lua")
@@ -1119,6 +1124,7 @@ class Tunnel:
     """Carries the mod's connection over the room-code link, resending anything lost."""
     def __init__(self, host):
         self.host, self.conn, self.opened = host, None, False
+        self.hello, self.guest_ready = None, False
         self.out, self.seq, self.want, self.status = {}, 0, 0, "Share your code."
         self.lock, self.running = threading.RLock(), True
         self.server = socket.create_server(("127.0.0.1", PORT)) if host else None
@@ -1144,11 +1150,18 @@ class Tunnel:
             return
         if m["s"] == self.want:
             self.want += 1
-            if m["k"] == "open":
+            if m["k"] == "hello": self.hello = json.loads(m["d"])
+            elif m["k"] == "ready": self.guest_ready = True
+            elif m["k"] == "open":
                 self.drop()
-                try: self.attach(socket.create_connection(("127.0.0.1", PORT), timeout=3))
-                except OSError: self.put("close")
-                else: self.opened = True
+                end = time.time() + 15            # the team picker may still be starting
+                while self.running:
+                    try: conn = socket.create_connection(("127.0.0.1", PORT), timeout=3)
+                    except OSError:
+                        if time.time() < end: time.sleep(0.3); continue
+                        self.put("close")
+                    else: self.attach(conn); self.opened = True
+                    break
             elif m["k"] == "close": self.drop()
             elif self.conn:
                 try: self.conn.sendall(m["d"].encode("latin-1"))
@@ -1282,9 +1295,51 @@ def record_file(cfg, folder):
     return record
 
 
+def join_run(app, hello):
+    """Finds or creates our run for Player 1's game. Returns its games list, or None if cancelled."""
+    runs = app.data.setdefault("runs", {})
+    host_id = hello["id"]
+    name = next((n for n, c in runs.items() if c.get("host_id") == host_id), None)
+    if not name:
+        old = app.online_run_var.get()           # lets a run made the old way carry on
+        if old in runs and not runs[old].get("run_id") and not runs[old].get("host_id") and messagebox.askyesno(
+                "Continue a run?", f"First time joining '{hello['name']}'.\n\nContinue your existing run '{old}' with it?\n"
+                                   "Choose No to start a new save."):
+            name = old
+        else:
+            name, n = hello["name"], 2
+            while name in runs:
+                name, n = f"{hello['name']} ({n})", n + 1
+    cfg = dict(runs.get(name, {}))
+    if not os.path.exists(cfg.get("online_rom", "")):
+        cfg["online_rom"] = filedialog.askopenfilename(title=f"[{name}] Select YOUR ROM", filetypes=(("GB/GBC/GBA ROMs", "*.gb *.gbc *.gba"), ("All Files", "*.*")))
+        if not cfg["online_rom"]:
+            return None
+    cfg.setdefault("online_save", os.path.join(PROFILES_DIR, "saves", f"{sanitize_filename(name)}_{sanitize_filename(host_id[:8])}_join"))
+    cfg.update(run_type="online", host_id=host_id)
+    runs[name] = cfg
+    save_profiles(app.data)
+    app.refresh_run_list()
+    app.online_run_var.set(name)
+    folder = ensure_save_directory(cfg["online_save"], cfg["online_rom"])
+    backup_saves(folder)
+    app.hub = start_hub(record_file(cfg, folder))
+    return [(cfg["online_rom"], folder)]
+
+
 def launch(app, name, cfg, mode):
     stop(app)
     mgba = resolve_mgba_binary(app.data.get("mgba_exe", ""))
+    if mode == "join":
+        try: app.tunnel = Tunnel(False)
+        except OSError as e: return messagebox.showerror("Could not start", str(e))
+        return online_window(app, mgba, None)
+    if mode == "host":
+        if cfg.get("host_id"):
+            return messagebox.showerror("Joined run", "This run belongs to another host. Use Join, or select one of your own runs.")
+        if not cfg.get("run_id"):                # permanent ID, so the guest recognises this run
+            cfg["run_id"] = app.data["runs"][name]["run_id"] = uuid.uuid4().hex
+            save_profiles(app.data)
     keys = [("local_p1_rom", "local_p1_save"), ("local_p2_rom", "local_p2_save")] if mode == "local" else [("online_rom", "online_save")]
     games = []
     for rom_key, save_key in keys:
@@ -1294,9 +1349,10 @@ def launch(app, name, cfg, mode):
         backup_saves(folder)  # replace the previous backup(s) with the latest save copy
         games.append((rom, folder))
     try:
-        if mode != "host": app.hub = start_hub(record_file(cfg, games[0][1]))
+        if mode == "local": app.hub = start_hub(record_file(cfg, games[0][1]))
         if mode == "local": return start_games(app, mgba, games)
-        app.tunnel = Tunnel(mode == "host")
+        app.tunnel = Tunnel(True)
+        app.tunnel.put("hello", json.dumps({"id": cfg["run_id"], "name": name}))
     except OSError as e:
         stop(app); return messagebox.showerror("Could not start", str(e))
     online_window(app, mgba, games)
@@ -1314,14 +1370,22 @@ def online_window(app, mgba, games):
         except (ValueError, OSError) as e: messagebox.showerror("Bad code", str(e), parent=win)
     tk.Button(win, text="Connect", command=connect).pack(pady=6)
     status = tk.Label(win, width=48); status.pack(pady=(0, 10))
-    started = [False]
+    started, setup = [False], [games]
     def poll():
         if app.tunnel is not t: return
         status["text"] = t.status
-        ready = t.peer.connected if t.host else t.opened      # P2's game opens only after P1 is in the hub
+        if not t.host and t.hello and setup[0] is None:
+            try:
+                setup[0] = join_run(app, t.hello)
+            except OSError as e:
+                messagebox.showerror("Could not start", str(e), parent=win)
+            if app.tunnel is not t: return
+            if setup[0] is None: return stop(app)
+            t.put("ready")
+        ready = (t.guest_ready and t.peer.connected) if t.host else t.opened      # P2's game opens only after P1 is in the hub
         if ready and not started[0]:
-            started[0] = True; start_games(app, mgba, games)
-        elif t.peer.connected and not started[0]: status["text"] = "Connected. Waiting for Player 1's game..."
+            started[0] = True; start_games(app, mgba, setup[0])
+        elif t.peer.connected and not started[0]: status["text"] = f"Connected. Waiting for Player {2 if t.host else 1}..."
         win.after(300, poll)
     win.protocol("WM_DELETE_WINDOW", lambda: stop(app))
     poll()
@@ -1341,7 +1405,11 @@ class App(LauncherApp):
 if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[1] == "--hub":
         run_hub(sys.argv[2]); sys.exit(0)
+    import faulthandler                      # records hard crashes, which print no normal Python error
+    crash_log = open(os.path.join(APP_DATA_DIR, "crash.log"), "a", encoding="utf-8")
+    faulthandler.enable(crash_log)
     root = tk.Tk()
+    print("Python", sys.version.split()[0], "Tk", root.tk.call("info", "patchlevel"), file=crash_log, flush=True)
     app = App(root)
     root.protocol("WM_DELETE_WINDOW", lambda: (stop(app), root.destroy()))
     root.mainloop()
