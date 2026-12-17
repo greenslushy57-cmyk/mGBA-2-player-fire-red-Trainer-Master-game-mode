@@ -17,9 +17,16 @@ Play in two windows on one computer, or online with a room code.
 ## Requirements
 
 - Windows or macOS
-- [mGBA](https://mgba.io/downloads.html) 0.10 or newer (Lua scripting is required)
+- You can build your own Trainer Master.exe and Trainer Master.app files with the proved build_mac.sh and build_mac.bat files or choose to run the game directly with the source files using the Trainer Master.bat
+- You can also download the newest release which comes with the prebuild .exe and .app that you can run without any set up needed
+
+## If you want to build your own .exe or .app your will need:     
 - Python 3.8 or newer, with Tkinter
 - [Pillow](https://pypi.org/project/pillow/)
+
+## What you need to play:
+- [mGBA](https://mgba.io/downloads.html) 0.10 or newer (Lua scripting is required)
+- The pre built Trainer Master.app or Trainer Master.exe 
 - Your own legally obtained FireRed ROM
 
 No ROMs are included.
