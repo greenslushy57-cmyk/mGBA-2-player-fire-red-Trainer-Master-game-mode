@@ -124,7 +124,7 @@ Runs, saves and backups are stored in `profiles/`. Deleting a run also deletes i
 
 ## Troubleshooting
 
-- **The script didn’t load:** in mGBA, open **Tools > Scripting**, then **File > Load script** and choose `trainer_master_fr.lua`.
+- **The script didn’t load:** in mGBA, open **Tools > Scripting**, then **File > Load script** and choose games > original > `trainer_master_fr.lua`.
 - **Online players can’t connect:** some routers and networks block direct connections. Try another network or a VPN that puts both players on the same virtual LAN.
 - **The picker doesn’t open:** check that Pillow is installed and that nothing else is using port `8766`.
 
