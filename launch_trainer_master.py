@@ -101,7 +101,7 @@ def try_upnp_forward_udp(internal_port, external_port, desc="SoulLinkHub P2P"):
             return False, "UPnP WAN service unavailable"
 
         soap_body = f"""<?xml version="1.0"?>
-<s:Envelope xmlns:s="http://xmlsoap.org" s:encodingStyle="http://xmlsoap.org">
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
   <s:Body>
     <u:AddPortMapping xmlns:u="{service_type}">
       <NewRemoteHost></NewRemoteHost>
@@ -167,7 +167,7 @@ def discover_public_endpoint(udp_sock):
 
     # Fallback: fetch public IP via HTTPS and use local bound UDP port for UPnP mapping
     try:
-        pub_ip = urllib.request.urlopen("https://ipify.org", timeout=2.5).read().decode("utf-8").strip()
+        pub_ip = urllib.request.urlopen("https://api.ipify.org", timeout=2.5).read().decode("utf-8").strip()
         socket.inet_aton(pub_ip)
         _, local_port = udp_sock.getsockname()
         return pub_ip, local_port
@@ -176,8 +176,10 @@ def discover_public_endpoint(udp_sock):
 
 
 
-def encode_room_code(ip, port):
+def encode_room_code(ip, port, lan_ip=None, lan_port=None):
     raw = socket.inet_aton(ip) + struct.pack("!H", int(port))
+    if lan_ip and lan_port:      # used instead when both players share a public IP
+        raw += socket.inet_aton(lan_ip) + struct.pack("!H", int(lan_port))
     return "SL-" + base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 
@@ -186,16 +188,16 @@ def decode_room_code(code):
     if ":" in code and not code.upper().startswith("SL-"):
         ip_part, port_part = code.rsplit(":", 1)
         socket.inet_aton(ip_part.strip())
-        return ip_part.strip(), int(port_part.strip())
+        return ip_part.strip(), int(port_part.strip()), None
     if code.upper().startswith("SL-"):
         code = code[3:]
     pad = "=" * ((4 - len(code) % 4) % 4)
     raw = base64.urlsafe_b64decode(code + pad)
-    if len(raw) != 6:
+    if len(raw) not in (6, 12):
         raise ValueError("Invalid room code length")
-    ip = socket.inet_ntoa(raw[:4])
-    (port,) = struct.unpack("!H", raw[4:6])
-    return ip, port
+    pairs = [(socket.inet_ntoa(raw[i:i + 4]), struct.unpack("!H", raw[i + 4:i + 6])[0]) for i in range(0, len(raw), 6)]
+    ip, port = pairs[0]
+    return ip, port, pairs[1] if len(pairs) > 1 else None
 
 
 class StunUdpPeer:
@@ -215,7 +217,7 @@ class StunUdpPeer:
             ok, note = try_upnp_forward_udp(self.local_port, self.public_port)
             self.upnp_active = ok
             self.upnp_note = note
-            self.local_code = encode_room_code(self.public_ip, self.public_port)
+            self.local_code = encode_room_code(self.public_ip, self.public_port, get_local_lan_ip(), self.local_port)
         else:
             self.local_code = ""
 
@@ -228,7 +230,9 @@ class StunUdpPeer:
         threading.Thread(target=self._punch_loop, daemon=True).start()
 
     def set_peer_code(self, code):
-        ip, port = decode_room_code(code)
+        ip, port, lan = decode_room_code(code)
+        if lan and ip == self.public_ip:      # same router: talk over the local network
+            ip, port = lan
         self.peer_addr = (ip, port)
         self.connected = False
         self.last_recv = time.time()
